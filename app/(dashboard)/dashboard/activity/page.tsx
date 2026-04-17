@@ -1,4 +1,10 @@
+'use client';
+
+import { useState, useMemo } from 'react';
+import useSWR from 'swr';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { Button } from '@/components/ui/button';
 import {
   Settings,
   LogOut,
@@ -10,9 +16,20 @@ import {
   Mail,
   CheckCircle,
   type LucideIcon,
+  Search,
+  ArrowUpDown,
+  Clock,
+  Activity,
+  History,
 } from 'lucide-react';
 import { ActivityType } from '@/lib/db/schema';
-import { getActivityLogs } from '@/lib/db/queries';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 
 const iconMap: Record<ActivityType, LucideIcon> = {
   [ActivityType.SIGN_UP]: UserPlus,
@@ -68,8 +85,72 @@ function formatAction(action: ActivityType): string {
   }
 }
 
-export default async function ActivityPage() {
-  const logs = await getActivityLogs();
+const fetcher = (url: string) => fetch(url).then((res) => res.json());
+
+type ActivityLog = {
+  id: number;
+  action: string;
+  timestamp: string;
+  ipAddress: string | null;
+  userName: string | null;
+};
+
+export default function ActivityPage() {
+  const [searchTerm, setSearchTerm] = useState('');
+  const [sortOrder, setSortOrder] = useState<'desc' | 'asc'>('desc');
+
+  const { data: logs, isLoading } = useSWR<ActivityLog[]>(
+    '/api/activity-logs',
+    fetcher
+  );
+
+  const filteredAndSortedLogs = useMemo(() => {
+    if (!logs) return [];
+
+    let filtered = logs;
+    if (searchTerm.trim()) {
+      const term = searchTerm.toLowerCase();
+      filtered = logs.filter((log) => {
+        const action = formatAction(log.action as ActivityType).toLowerCase();
+        const ipAddress = log.ipAddress?.toLowerCase() || '';
+        return action.includes(term) || ipAddress.includes(term);
+      });
+    }
+
+    return [...filtered].sort((a, b) => {
+      const dateA = new Date(a.timestamp).getTime();
+      const dateB = new Date(b.timestamp).getTime();
+      return sortOrder === 'desc' ? dateB - dateA : dateA - dateB;
+    });
+  }, [logs, searchTerm, sortOrder]);
+
+  if (isLoading) {
+    return (
+      <section className="flex-1 p-4 lg:p-8">
+        <h1 className="text-lg lg:text-2xl font-medium text-gray-900 mb-6">
+          Activity Log
+        </h1>
+        <Card>
+          <CardHeader>
+            <CardTitle>Recent Activity</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="animate-pulse space-y-4">
+              {[1, 2, 3, 4, 5].map((i) => (
+                <div key={i} className="flex items-center space-x-4">
+                  <div className="size-10 rounded-full bg-gray-200"></div>
+                  <div className="space-y-2 flex-1">
+                    <div className="h-4 w-3/4 bg-gray-200 rounded"></div>
+                    <div className="h-3 w-1/4 bg-gray-200 rounded"></div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      </section>
+    );
+  }
 
   return (
     <section className="flex-1 p-4 lg:p-8">
@@ -78,13 +159,59 @@ export default async function ActivityPage() {
       </h1>
       <Card>
         <CardHeader>
-          <CardTitle>Recent Activity</CardTitle>
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+            <CardTitle>Recent Activity</CardTitle>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <div className="relative">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
+                <Input
+                  placeholder="Search activities..."
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  className="pl-10 w-full sm:w-64"
+                />
+              </div>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="outline" className="gap-2">
+                    <ArrowUpDown className="h-4 w-4" />
+                    <span className="hidden sm:inline">
+                      {sortOrder === 'desc' ? 'Newest first' : 'Oldest first'}
+                    </span>
+                    <span className="sm:hidden">Sort</span>
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuRadioGroup
+                    value={sortOrder}
+                    onValueChange={(value) =>
+                      setSortOrder(value as 'desc' | 'asc')
+                    }
+                  >
+                    <DropdownMenuRadioItem value="desc">
+                      <div className="flex items-center gap-2">
+                        <Clock className="h-4 w-4" />
+                        Newest first
+                      </div>
+                    </DropdownMenuRadioItem>
+                    <DropdownMenuRadioItem value="asc">
+                      <div className="flex items-center gap-2">
+                        <History className="h-4 w-4" />
+                        Oldest first
+                      </div>
+                    </DropdownMenuRadioItem>
+                  </DropdownMenuRadioGroup>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+          </div>
         </CardHeader>
         <CardContent>
-          {logs.length > 0 ? (
+          {filteredAndSortedLogs.length > 0 ? (
             <ul className="space-y-4">
-              {logs.map((log) => {
-                const Icon = iconMap[log.action as ActivityType] || Settings;
+              {filteredAndSortedLogs.map((log) => {
+                const Icon =
+                  iconMap[log.action as ActivityType] || Settings;
                 const formattedAction = formatAction(
                   log.action as ActivityType
                 );
@@ -109,14 +236,33 @@ export default async function ActivityPage() {
             </ul>
           ) : (
             <div className="flex flex-col items-center justify-center text-center py-12">
-              <AlertCircle className="h-12 w-12 text-orange-500 mb-4" />
-              <h3 className="text-lg font-semibold text-gray-900 mb-2">
-                No activity yet
-              </h3>
-              <p className="text-sm text-gray-500 max-w-sm">
-                When you perform actions like signing in or updating your
-                account, they'll appear here.
-              </p>
+              {searchTerm.trim() ? (
+                <>
+                  <Search className="h-12 w-12 text-gray-400 mb-4" />
+                  <h3 className="text-lg font-semibold text-gray-900 mb-2">
+                    No matching activities
+                  </h3>
+                  <p className="text-sm text-gray-500 max-w-sm">
+                    We couldn't find any activities matching "
+                    <span className="font-medium text-gray-700">
+                      {searchTerm}
+                    </span>
+                    ". Try searching with different keywords.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <Activity className="h-12 w-12 text-orange-500 mb-4" />
+                  <h3 className="text-lg font-semibold text-gray-900 mb-2">
+                    No activity history yet
+                  </h3>
+                  <p className="text-sm text-gray-500 max-w-sm">
+                    Your account activity will appear here. This includes
+                    actions like signing in, updating your password, managing
+                    team members, and other account changes.
+                  </p>
+                </>
+              )}
             </div>
           )}
         </CardContent>
